@@ -1,0 +1,26 @@
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "GeoPoem — Poetry from Places",
+  description:
+    "Click anywhere on the globe. Receive a poem composed of real text fragments about that place.",
+  openGraph: {
+    title: "GeoPoem — Poetry from Places",
+    description:
+      "Click anywhere on the globe. Receive a poem composed of real text fragments about that place.",
+    type: "website",
+  },
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html lang="en">
+      <body className="antialiased">{children}</body>
+    </html>
+  );
+}
