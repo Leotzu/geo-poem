@@ -2,9 +2,9 @@
 
 import { useState, useCallback } from "react";
 import Globe from "./components/Globe";
+import type { HoverInfo, CityInfo } from "./components/Globe";
 import PoemPanel from "./components/PoemPanel";
 import MoodSelector from "./components/MoodSelector";
-import { reverseGeocode } from "@/lib/geocoding";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { usePoemCache } from "@/lib/hooks/usePoemCache";
 import type { Poem, Mood, GeoLocation } from "@/lib/types";
@@ -17,6 +17,7 @@ export default function Home() {
   const [mood, setMood] = useState<Mood>("romantic");
   const [markerCoords, setMarkerCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [currentLocation, setCurrentLocation] = useState<GeoLocation | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
 
   const cache = usePoemCache();
 
@@ -46,7 +47,9 @@ export default function Home() {
         });
 
         if (!res.ok) {
-          throw new Error(`Server error: ${res.status}`);
+          const errBody = await res.json().catch(() => null);
+          const msg = errBody?.error || `Server error: ${res.status}`;
+          throw new Error(msg);
         }
 
         const poemData: Poem = await res.json();
@@ -61,19 +64,19 @@ export default function Home() {
     [cache]
   );
 
-  const handleGlobeClick = useDebounce(
+  const handleCityClick = useDebounce(
     useCallback(
-      async (coords: { lat: number; lng: number }) => {
-        setMarkerCoords(coords);
+      (city: CityInfo) => {
+        const location: GeoLocation = {
+          lat: city.lat,
+          lng: city.lng,
+          city: city.name,
+          country: city.country,
+        };
+        setMarkerCoords({ lat: city.lat, lng: city.lng });
+        setCurrentLocation(location);
         setError(null);
-
-        try {
-          const location = await reverseGeocode(coords.lat, coords.lng);
-          setCurrentLocation(location);
-          fetchPoem(location, mood);
-        } catch {
-          setError("Could not identify this location. Try clicking on land.");
-        }
+        fetchPoem(location, mood);
       },
       [mood, fetchPoem]
     ),
@@ -93,9 +96,46 @@ export default function Home() {
     setCurrentLocation(null);
   }, []);
 
+  const handleHover = useCallback((info: HoverInfo | null) => {
+    setHoverInfo(info);
+  }, []);
+
   return (
     <main className="relative w-screen h-screen overflow-hidden">
-      <Globe onLocationClick={handleGlobeClick} markerCoords={markerCoords} />
+      <Globe
+        onCityClick={handleCityClick}
+        markerCoords={markerCoords}
+        onHover={handleHover}
+      />
+
+      {/* Hover tooltip */}
+      {hoverInfo && (
+        <div
+          className="fixed z-50 pointer-events-none select-none"
+          style={{
+            left: hoverInfo.screenX + 16,
+            top: hoverInfo.screenY - 8,
+          }}
+        >
+          <div
+            className="px-2.5 py-1 rounded text-xs whitespace-nowrap backdrop-blur-sm"
+            style={{
+              background: "rgba(10, 14, 26, 0.8)",
+              border: "1px solid rgba(201, 168, 76, 0.2)",
+            }}
+          >
+            {hoverInfo.city ? (
+              <span style={{ color: "var(--color-warm-white)" }}>
+                {hoverInfo.city.name}
+              </span>
+            ) : (
+              <span style={{ color: "var(--color-muted)" }}>
+                {hoverInfo.lat.toFixed(1)}°, {hoverInfo.lng.toFixed(1)}°
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Title watermark */}
       <div className="fixed top-6 left-6 z-30 pointer-events-none select-none">

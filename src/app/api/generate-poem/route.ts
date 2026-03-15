@@ -1,13 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generatePoemRequestSchema } from "@/lib/schemas";
-import { generatePoem } from "@/lib/claude";
+import { generatePoem, PoemGenerationError } from "@/lib/claude";
 import type { Poem } from "@/lib/types";
 
 export async function POST(request: NextRequest) {
+  let body: unknown;
   try {
-    const body = await request.json();
-    const parsed = generatePoemRequestSchema.parse(body);
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid JSON in request body" },
+      { status: 400 }
+    );
+  }
 
+  let parsed;
+  try {
+    parsed = generatePoemRequestSchema.parse(body);
+  } catch (error) {
+    return NextResponse.json(
+      { error: "Validation error", details: error },
+      { status: 400 }
+    );
+  }
+
+  try {
     const poemResponse = await generatePoem(
       parsed.city,
       parsed.country,
@@ -31,17 +48,29 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(poem);
   } catch (error) {
-    if (error instanceof SyntaxError) {
+    if (error instanceof PoemGenerationError) {
+      console.error("Poem generation failed:", error.message);
+      const msg =
+        error.message === "location-too-obscure"
+          ? "This spot is too remote — try clicking on a nearby city or a more well-known area."
+          : "The poem couldn't be composed — please try again.";
       return NextResponse.json(
-        { error: "Invalid JSON in request body" },
-        { status: 400 }
+        { error: msg },
+        { status: 502 }
       );
     }
 
-    if (error && typeof error === "object" && "issues" in error) {
+    const isRateLimit =
+      error &&
+      typeof error === "object" &&
+      "status" in error &&
+      (error as { status: number }).status === 429;
+
+    if (isRateLimit) {
+      console.error("Rate limited by Anthropic API");
       return NextResponse.json(
-        { error: "Validation error", details: error },
-        { status: 400 }
+        { error: "Too many requests — please wait a moment and try again." },
+        { status: 429 }
       );
     }
 

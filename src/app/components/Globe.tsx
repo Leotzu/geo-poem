@@ -3,10 +3,6 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import type { GlobeMethods } from "react-globe.gl";
-import { createKuwaharaPass } from "./shaders/KuwaharaPass";
-import { createColorGradingPass } from "./shaders/ColorGradingPass";
-import { Vector2 } from "three";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import citiesData from "@/lib/cities.json";
 
 const GlobeGL = dynamic(() => import("react-globe.gl"), { ssr: false });
@@ -16,19 +12,57 @@ const BUMP_TEXTURE = "//unpkg.com/three-globe/example/img/earth-topology.png";
 
 interface City {
   name: string;
+  country: string;
   lat: number;
   lng: number;
   pop: number;
 }
 
-interface GlobeComponentProps {
-  onLocationClick: (coords: { lat: number; lng: number }) => void;
-  markerCoords: { lat: number; lng: number } | null;
+const cities = citiesData as City[];
+
+function distSq(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = lat1 - lat2;
+  const dLng = (lng1 - lng2) * Math.cos((lat1 * Math.PI) / 180);
+  return dLat * dLat + dLng * dLng;
 }
 
-export default function Globe({ onLocationClick, markerCoords }: GlobeComponentProps) {
+function findNearestCity(lat: number, lng: number, maxDistDeg: number): City | null {
+  let best: City | null = null;
+  let bestDist = maxDistDeg * maxDistDeg;
+  for (const city of cities) {
+    const d = distSq(lat, lng, city.lat, city.lng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = city;
+    }
+  }
+  return best;
+}
+
+export interface CityInfo {
+  name: string;
+  country: string;
+  lat: number;
+  lng: number;
+}
+
+export interface HoverInfo {
+  screenX: number;
+  screenY: number;
+  city: CityInfo | null;
+  lat: number;
+  lng: number;
+}
+
+interface GlobeComponentProps {
+  onCityClick: (city: CityInfo) => void;
+  markerCoords: { lat: number; lng: number } | null;
+  onHover: (info: HoverInfo | null) => void;
+}
+
+export default function Globe({ onCityClick, markerCoords, onHover }: GlobeComponentProps) {
   const globeRef = useRef<GlobeMethods | undefined>(undefined);
-  const postProcessingSetup = useRef(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
   const [altitude, setAltitude] = useState(2.5);
 
@@ -40,61 +74,97 @@ export default function Globe({ onLocationClick, markerCoords }: GlobeComponentP
     return () => window.removeEventListener("resize", update);
   }, []);
 
-  const setupPostProcessing = useCallback(() => {
+  // Mouse tracking for hover preview
+  useEffect(() => {
+    const container = containerRef.current;
     const globe = globeRef.current;
-    if (!globe || postProcessingSetup.current) return;
+    if (!container || !globe) return;
 
-    try {
-      const composer = globe.postProcessingComposer();
-      const renderer = globe.renderer();
+    let rafId: number;
+    let lastX = 0;
+    let lastY = 0;
+    let dirty = false;
 
-      const dpr = window.devicePixelRatio || 1;
-      renderer.setPixelRatio(dpr);
+    const processHover = () => {
+      if (!dirty) return;
+      dirty = false;
 
-      const size = new Vector2();
-      renderer.getSize(size);
-      const renderSize = size.clone().multiplyScalar(dpr);
+      try {
+        const coords = globe.toGlobeCoords(lastX, lastY);
+        if (!coords) {
+          onHover(null);
+          return;
+        }
 
-      composer.setSize(size.x * dpr, size.y * dpr);
+        const snapDeg = Math.max(1.5, altitude * 3);
+        const nearest = findNearestCity(coords.lat, coords.lng, snapDeg);
 
-      const kuwaharaPass = createKuwaharaPass();
-      kuwaharaPass.uniforms.resolution.value = renderSize;
-      composer.addPass(kuwaharaPass);
+        onHover({
+          screenX: lastX,
+          screenY: lastY,
+          city: nearest ? { name: nearest.name, country: nearest.country, lat: nearest.lat, lng: nearest.lng } : null,
+          lat: coords.lat,
+          lng: coords.lng,
+        });
+      } catch {
+        onHover(null);
+      }
+    };
 
-      const bloomPass = new UnrealBloomPass(renderSize, 0.3, 0.6, 0.85);
-      composer.addPass(bloomPass);
+    const onMouseMove = (e: MouseEvent) => {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      dirty = true;
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(processHover);
+    };
 
-      const colorPass = createColorGradingPass();
-      composer.addPass(colorPass);
+    const onMouseLeave = () => {
+      dirty = false;
+      onHover(null);
+    };
 
-      postProcessingSetup.current = true;
+    container.addEventListener("mousemove", onMouseMove);
+    container.addEventListener("mouseleave", onMouseLeave);
+    return () => {
+      container.removeEventListener("mousemove", onMouseMove);
+      container.removeEventListener("mouseleave", onMouseLeave);
+      cancelAnimationFrame(rafId);
+    };
+  }, [altitude, onHover]);
 
-      const controls = globe.controls();
-      controls.minDistance = 150;
-      controls.maxDistance = 500;
-      controls.enableDamping = true;
-      controls.dampingFactor = 0.1;
-      controls.rotateSpeed = 0.5;
-    } catch {
-      // Globe not ready yet
-    }
-  }, []);
+  const handleGlobeClick = useCallback(
+    (coords: { lat: number; lng: number }) => {
+      const snapDeg = Math.max(1.5, altitude * 3);
+      const nearest = findNearestCity(coords.lat, coords.lng, snapDeg);
+      if (nearest) {
+        onCityClick({ name: nearest.name, country: nearest.country, lat: nearest.lat, lng: nearest.lng });
+      }
+    },
+    [altitude, onCityClick]
+  );
 
   const handleGlobeReady = useCallback(() => {
-    setupPostProcessing();
-  }, [setupPostProcessing]);
+    const globe = globeRef.current;
+    if (!globe) return;
+
+    const controls = globe.controls();
+    controls.minDistance = 150;
+    controls.maxDistance = 500;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.1;
+    controls.rotateSpeed = 0.5;
+  }, []);
 
   const handleZoom = useCallback((pov: { lat: number; lng: number; altitude: number }) => {
     setAltitude(pov.altitude);
   }, []);
 
-  // Persistent marker point at clicked location
   const pointsData = useMemo(() => {
     if (!markerCoords) return [];
     return [{ lat: markerCoords.lat, lng: markerCoords.lng }];
   }, [markerCoords]);
 
-  // Animated ring pulse at clicked location
   const ringsData = useMemo(() => {
     if (!markerCoords) return [];
     return [
@@ -108,54 +178,51 @@ export default function Globe({ onLocationClick, markerCoords }: GlobeComponentP
     ];
   }, [markerCoords]);
 
-  // City labels — show more cities as you zoom in
   const visibleCities = useMemo(() => {
-    // altitude ~2.5 = fully zoomed out, ~0.5 = close zoom
-    if (altitude > 1.8) return []; // no labels when zoomed out
+    if (altitude > 1.8) return [];
     const minPop = altitude > 1.2 ? 5_000_000 : altitude > 0.8 ? 1_000_000 : 100_000;
-    return (citiesData as City[]).filter((c) => c.pop >= minPop);
+    return cities.filter((c) => c.pop >= minPop);
   }, [altitude]);
 
   if (dimensions.width === 0) return null;
 
   return (
-    <GlobeGL
-      ref={globeRef}
-      width={dimensions.width}
-      height={dimensions.height}
-      globeImageUrl={EARTH_TEXTURE}
-      bumpImageUrl={BUMP_TEXTURE}
-      backgroundColor="rgba(10, 14, 26, 1)"
-      atmosphereColor="#c9a84c"
-      atmosphereAltitude={0.2}
-      showAtmosphere={true}
-      animateIn={true}
-      onGlobeClick={onLocationClick}
-      onGlobeReady={handleGlobeReady}
-      onZoom={handleZoom}
-      // Persistent marker dot
-      pointsData={pointsData}
-      pointColor={() => "#c9a84c"}
-      pointAltitude={0.01}
-      pointRadius={0.5}
-      pointsMerge={true}
-      // Ring pulse
-      ringsData={ringsData}
-      ringColor={() => (t: number) => `rgba(201, 168, 76, ${1 - t})`}
-      ringMaxRadius="maxR"
-      ringPropagationSpeed="propagationSpeed"
-      ringRepeatPeriod="repeatPeriod"
-      // City labels
-      labelsData={visibleCities}
-      labelLat="lat"
-      labelLng="lng"
-      labelText="name"
-      labelSize={0.6}
-      labelDotRadius={0.15}
-      labelColor={() => "rgba(245, 239, 230, 0.5)"}
-      labelResolution={2}
-      labelAltitude={0.005}
-      labelsTransitionDuration={300}
-    />
+    <div ref={containerRef} className="absolute inset-0">
+      <GlobeGL
+        ref={globeRef}
+        width={dimensions.width}
+        height={dimensions.height}
+        globeImageUrl={EARTH_TEXTURE}
+        bumpImageUrl={BUMP_TEXTURE}
+        backgroundColor="#000011"
+        atmosphereColor="lightskyblue"
+        atmosphereAltitude={0.15}
+        showAtmosphere={true}
+        animateIn={true}
+        onGlobeClick={handleGlobeClick}
+        onGlobeReady={handleGlobeReady}
+        onZoom={handleZoom}
+        pointsData={pointsData}
+        pointColor={() => "#c9a84c"}
+        pointAltitude={0.01}
+        pointRadius={0.5}
+        pointsMerge={true}
+        ringsData={ringsData}
+        ringColor={() => (t: number) => `rgba(201, 168, 76, ${1 - t})`}
+        ringMaxRadius="maxR"
+        ringPropagationSpeed="propagationSpeed"
+        ringRepeatPeriod="repeatPeriod"
+        labelsData={visibleCities}
+        labelLat="lat"
+        labelLng="lng"
+        labelText="name"
+        labelSize={0.6}
+        labelDotRadius={0.15}
+        labelColor={() => "rgba(255, 255, 255, 0.6)"}
+        labelResolution={2}
+        labelAltitude={0.005}
+        labelsTransitionDuration={300}
+      />
+    </div>
   );
 }

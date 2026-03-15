@@ -19,5 +19,3 @@ export const MOOD_LABELS: Record<Mood, string> = {
   ghostly: "Ghostly",
   minimalist: "Minimalist",
 };
-
-export const NOMINATIM_BASE_URL = "https://nominatim.openstreetmap.org";
