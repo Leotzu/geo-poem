@@ -16,7 +16,7 @@ export interface GeoLocation {
 
 export interface PoemLine {
   text: string;
-  sourceType: "literature" | "news" | "history" | "song" | "speech" | "graffiti" | "local";
+  sourceType: string;
   sourceName: string;
   sourceDate?: string;
   sourceUrl?: string;

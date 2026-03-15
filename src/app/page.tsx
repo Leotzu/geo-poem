@@ -106,7 +106,7 @@ export default function Home() {
           GeoPoem
         </h1>
         <p className="text-xs tracking-widest mt-1" style={{ color: "var(--color-muted)" }}>
-          Click anywhere on the globe
+          Poetry is everywhere, click anywhere
         </p>
       </div>
 

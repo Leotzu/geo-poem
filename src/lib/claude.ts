@@ -2,7 +2,10 @@ import Anthropic from "@anthropic-ai/sdk";
 import { poemResponseSchema, type PoemResponse } from "./schemas";
 import type { Mood } from "./types";
 
-const client = new Anthropic();
+const client = new Anthropic({
+  maxRetries: 0,
+  timeout: 30_000,
+});
 
 const MOOD_INSTRUCTIONS: Record<Mood, string> = {
   romantic:
@@ -29,44 +32,22 @@ export async function generatePoem(
   mood: Mood
 ): Promise<PoemResponse> {
   const response = await client.messages.create({
-    model: "claude-sonnet-4-5-20250514" as string,
-    max_tokens: 1500,
-    tools: [
-      {
-        type: "web_search_20260209",
-        name: "web_search",
-        max_uses: 5,
-      },
-    ],
+    model: "claude-sonnet-4-6",
+    max_tokens: 1024,
     messages: [
       {
         role: "user",
-        content: `You are a poet-curator. Your task: create a poem about ${city}, ${country} (${lat.toFixed(2)}°, ${lng.toFixed(2)}°) in a ${mood} mood.
+        content: `You are a poet-curator. Create a poem about ${city}, ${country} (${lat.toFixed(1)}°, ${lng.toFixed(1)}°) in a ${mood} mood.
 
-PROCESS:
-1. Search the web for real text fragments connected to this place — literature set there, historical accounts, news headlines, song lyrics, speeches, local sayings, graffiti, travel writing.
-2. Select 5-8 fragments that work together as a poem when arranged.
-3. Lightly edit each fragment for poetic flow (you may trim, adjust tense, remove articles) but preserve the original voice and meaning.
-4. Arrange them into a cohesive poem with a title.
+Draw from real text fragments connected to this place — literature, historical accounts, song lyrics, speeches, local sayings, graffiti. Select 4-6 fragments, lightly edit for poetic flow, and arrange them into a short, cohesive poem. Keep it concise.
 
-MOOD GUIDE: ${MOOD_INSTRUCTIONS[mood]}
+MOOD: ${MOOD_INSTRUCTIONS[mood]}
 
 Respond with ONLY valid JSON (no markdown, no code fences):
-{
-  "title": "poem title",
-  "lines": [
-    {
-      "text": "the text fragment, lightly edited for flow",
-      "sourceType": "literature" | "news" | "history" | "song" | "speech" | "graffiti" | "local",
-      "sourceName": "source title or author",
-      "sourceDate": "year or date if known",
-      "sourceUrl": "URL if available",
-      "context": "brief note on why this fragment was chosen"
-    }
-  ]
-}
+{"title":"poem title","lines":[{"text":"the fragment","sourceType":"literature","sourceName":"author or source","context":"why chosen"}]}
 
-Every line MUST come from a real, findable source. Do not fabricate sources.`,
+Valid sourceType values: literature, news, history, song, speech, graffiti, local.
+Every line should reference a real source.`,
       },
     ],
   });

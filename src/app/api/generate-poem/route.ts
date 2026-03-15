@@ -45,9 +45,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("Poem generation error:", error);
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("Poem generation error:", message, error);
     return NextResponse.json(
-      { error: "Failed to generate poem" },
+      { error: `Failed to generate poem: ${message}` },
       { status: 500 }
     );
   }
